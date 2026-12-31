@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@layer base {
+  :root {
+    /* 03 Design Tokens */
+    --bg: #F4F6F8;
+    --surface: #FFFFFF;
+    --surface-2: #F9FAFB;
+    --line: #E3E7EC;
+    --ink: #0F1B2D;
+    --ink-2: #4A5567;
+    --ink-3: #7A8496;
+    --primary: #0B5CAD;
+    --primary-soft: #E8F1FB;
+
+    --ok: #167A4A;
+    --ok-bg: #E7F5EE;
+    --warn: #B45309;
+    --warn-bg: #FEF3E2;
+    --risk: #B42318;
+    --risk-bg: #FDECEA;
+    --info: #475467;
+    --info-bg: #EEF1F5;
+    --violet: #5B4BB7;
+    --violet-bg: #EFEDFB;
+
+    /* Shadcn standard variables mapped to design system */
+    --background: var(--bg);
+    --foreground: var(--ink);
+    --card: var(--surface);
+    --card-foreground: var(--ink);
+    --popover: var(--surface);
+    --popover-foreground: var(--ink);
+    --primary-foreground: #FFFFFF;
+    --secondary: var(--surface-2);
+    --secondary-foreground: var(--ink);
+    --muted: var(--surface-2);
+    --muted-foreground: var(--ink-3);
+    --accent: var(--primary-soft);
+    --accent-foreground: var(--primary);
+    --destructive: var(--risk);
+    --destructive-foreground: #FFFFFF;
+    --border: var(--line);
+    --input: var(--line);
+    --ring: var(--primary);
+    --radius: 6px;
+  }
+
+  * {
+    border-color: var(--line);
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Monospace font for tabular and financial numbers */
+  .font-mono, code, kbd, samp, pre {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom utility classes reflecting interface design tokens */
+@utility bg-surface {
+  background-color: var(--surface);
+}
+@utility bg-surface-2 {
+  background-color: var(--surface-2);
+}
+@utility bg-app {
+  background-color: var(--bg);
+}
+@utility text-ink {
+  color: var(--ink);
+}
+@utility text-ink-2 {
+  color: var(--ink-2);
+}
+@utility text-ink-3 {
+  color: var(--ink-3);
+}
+@utility border-line {
+  border-color: var(--line);
+}
+@utility text-primary-gov {
+  color: var(--primary);
+}
+@utility bg-primary-gov {
+  background-color: var(--primary);
+}
+@utility bg-primary-soft {
+  background-color: var(--primary-soft);
+}

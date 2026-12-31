@@ -1,0 +1,11 @@
+FDR number,AICTE ID,Bank,Branch,IFSC,Amount (INR),Issue date,Maturity date,Interest rate (% p.a.),Printed maturity amount (INR),Purpose,Lien to AICTE,Remarks
+FDR-IMP-2026-001,1-4413298712,SBI,Shivajinagar Pune,SBIN0001234,1000000,12 Mar 2026,12 Mar 2027,7.25,1074500,Security deposit,Yes,Security deposit for technical institution
+FDR-IMP-2026-002,1-4411720455,Canara Bank,Thillai Nagar,CNRB0001234,2500000,15 Apr 2026,15 Apr 2029,7.10,3090000,Security deposit,Yes,Lien marked in favour of AICTE
+FDR-IMP-2026-003,1-4412087734,PNB,MI Road Jaipur,PUNB0001234,1500000,20 May 2026,20 May 2028,6.85,1717000,Additional intake,Yes,Additional intake MBA programme
+FDR-IMP-2026-004,1-4410345619,Bank of Baroda,College Road Nashik,BARB0001234,800000,10 Jun 2026,10 Jun 2027,7.00,857500,Security deposit,Yes,Original receipt held in branch custody
+FDR-IMP-2026-005,1-4412990821,Union Bank of India,MG Road Indore,UBIN0001234,1200000,01 Jul 2026,01 Jul 2029,7.30,1490000,Performance security,Yes,Performance deposit for university expansion
+FDR-IMP-2026-006,1-4410672348,Indian Bank,G.T. Road Howrah,IDIB0001234,1000000,14 Aug 2026,14 Aug 2027,7.15,1073400,Security deposit,Yes,Polytechnic general reserve
+FDR-IMP-2026-007,1-4411559026,HDFC Bank,MG Road Kochi,HDFC0001234,3000000,05 Sep 2026,05 Sep 2031,7.40,4325000,Security deposit,Yes,Five year deposit receipt confirmed
+FDR-IMP-2026-008,1-4412813467,Axis Bank,Ashram Road Ahmedabad,UTIB0001234,1800000,18 Oct 2026,18 Oct 2028,7.05,2068000,Additional intake,Yes,New B.Arch batch intake
+FDR-IMP-2026-009,1-4409823115,Bank of India,Civil Lines Jhansi,BKID0001234,2200000,11 Nov 2026,11 Nov 2029,6.95,2705000,Security deposit,Yes,Joint name confirmed on certificate
+FDR-IMP-2026-010,1-4411437290,ICICI Bank,Banjara Hills Hyderabad,ICIC0001234,1400000,01 Dec 2026,01 Dec 2027,7.20,1504000,Security deposit,Yes,Lien marking verified with branch manager

@@ -1,0 +1,39 @@
+# Internal working files: never pushed
+secrets/
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.agent/
+.agents/
+.claude/
+.cursor/
+.zcode/
+.windsurf/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Data
+backend/data/*.db
+backend/data/*.db-*
+backend/uploads/
+e2e/screenshots/
+*.sqlite3
+
+# Node
+node_modules/
+frontend/dist/
+.vite/
+
+# Env and OS
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.log
