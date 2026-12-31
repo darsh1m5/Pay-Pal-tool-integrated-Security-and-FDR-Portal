@@ -14,10 +14,10 @@ deposits, usually Fixed Deposit Receipts (FDRs), that institutions lock away. It
 registration to release, warns before maturities lapse, catches bad data before approval, and writes every action
 into a **hash-chained audit trail that anyone can verify**.
 
-For this hackathon we added two things on top of the core portal:
+I took part in the **PayPal AI Hackathon** with this project. Two things sit on top of the core portal:
 
 - **PayPal (sandbox):** institutions pay a deposit **shortfall** through PayPal Checkout, and the bureau sends the
-  **release refund** through PayPal Payouts. Every payment and refund lands in the same tamper-evident audit trail.
+  **release refund** through PayPal Payouts. Status is always verified with PayPal, and every payment and refund lands in the same tamper-evident audit trail.
 - **AI Deposit Copilot (Claude):** drafts reviewer observations and plain-language explanations of deposit findings.
   It only writes text. A person reviews it and takes every action.
 
@@ -93,6 +93,8 @@ they live in spreadsheets, file cabinets and email threads, which causes three r
 PayPal is used for the two places money actually moves in the deposit lifecycle. It talks **only to the PayPal
 sandbox**, so no real money can move.
 
+![Shortfall payment card](docs/images/paypal-shortfall.png)
+
 ```mermaid
 sequenceDiagram
     participant I as Institution
@@ -101,14 +103,18 @@ sequenceDiagram
     I->>A: Pay shortfall
     A->>A: Compute shortfall from the register
     A->>P: Create order (Orders v2)
-    P-->>A: Order id + approval link
-    A->>A: Audit: payment.order_created
     A-->>I: Redirect to PayPal
     I->>P: Approve payment
-    P-->>I: Return to /payments/return
-    I->>A: Capture order
-    A->>P: Capture
-    A->>A: Audit: payment.captured
+    alt payer returns
+        P-->>I: Return to /payments/return
+        I->>A: Confirm
+    else payer closes the tab
+        P->>A: Signed webhook
+        A->>P: Verify signature
+    end
+    A->>P: Read order: approved, right amount?
+    A->>P: Capture, then read the result back
+    A->>A: Record status and audit entry together
 ```
 
 | Flow | Who | PayPal API | Details |
@@ -116,15 +122,18 @@ sequenceDiagram
 | **Shortfall top-up** | Institution | Orders v2 (Checkout) | The institution's home page shows required, held, paid and outstanding amounts and a **Pay with PayPal** button |
 | **Release refund** | Competent Authority | Payouts | On a released deposit, **Refund via PayPal** sends the deposit's maturity value to the institution's PayPal account |
 
-Design decisions:
+Design decisions (more in [docs/PAYPAL.md](docs/PAYPAL.md)):
 
-- **The server decides the price.** The browser never sends an amount; the shortfall or refund amount is computed
-  from the register on the server.
-- **Safe to retry.** Orders and captures use idempotency keys, capturing twice is harmless, and a refund uses one
-  stable batch id per deposit, so a timeout can never pay the same deposit twice.
-- **Everything is audited.** *PayPal order created*, *PayPal payment received*, *PayPal refund sent* and *PayPal
-  refund failed* are all entries in the hash chain.
-- **No lock held during network calls.** PayPal is called before any database write or audit lock.
+- **PayPal moves payments, not FDRs.** FDRs are issued and held by banks. A payment never creates, approves or changes
+  a deposit record.
+- **The server decides the price and checks the result.** The browser sends neither an amount nor a status. A capture
+  counts only if its amount, currency and reference match.
+- **Webhooks are verified, then double-checked.** The signature is checked with PayPal, repeats are ignored, and the
+  status is read from the API rather than the event.
+- **Safe to retry.** A timeout is "not confirmed", never "failed". Retrying reuses the same idempotency key, and the
+  database allows one open order per institution and one live refund per deposit.
+- **Accepted is not paid.** A refund stays *Pending* until PayPal settles it, and can be re-sent if it comes back.
+- **Everything is audited.** Each status change and its hash-chain entry are saved together.
 - **Currency:** INR is unavailable on most sandbox accounts, so rupee amounts are charged in USD at a fixed demo rate
   (`PAYPAL_INR_PER_UNIT`, default 83).
 - **Secrets stay on the server.** The client secret is read from the environment and is never returned by any
@@ -255,6 +264,7 @@ disabled and the rest of the app works normally.
 |---|---|---|
 | `PAYPAL_CLIENT_ID` | Sandbox REST app client ID | empty (PayPal off) |
 | `PAYPAL_CLIENT_SECRET` | Sandbox REST app secret | empty (PayPal off) |
+| `PAYPAL_WEBHOOK_ID` | ID of the sandbox webhook ([setup](docs/PAYPAL.md#webhooks)) | empty (webhooks refused) |
 | `PAYPAL_CURRENCY` | Currency charged in the sandbox | `USD` |
 | `PAYPAL_INR_PER_UNIT` | Fixed demo rate, INR per 1 unit of that currency | `83` |
 | `APP_BASE_URL` | Where PayPal returns the payer after approval | `http://localhost:5173` |
@@ -271,6 +281,9 @@ disabled and the rest of the app works normally.
 3. On the app page, make sure **Payouts** is enabled.
 4. Under **Sandbox → Accounts**, use the *Personal* account to pay and the *Business* account to receive refunds.
 5. Restart the backend (keys are read at startup).
+6. Optional: [set up webhooks](docs/PAYPAL.md#webhooks). They need a public HTTPS address.
+
+The demo amounts are large. If a payment is refused for lack of funds, add balance to the sandbox account.
 
 ### Anthropic setup
 
@@ -307,7 +320,8 @@ restart the backend. API usage is billed separately from claude.ai.
   page → **Pay with PayPal** → approve with the sandbox Personal account → a confirmation page appears, and the payment
   shows in the Audit Log. (The card is hidden when nothing is owed.)
 - **Release refund:** after step 5, the Competent Authority opens the released FDR → **Refund via PayPal** → enters the
-  sandbox receiver email → **Send refund**.
+  sandbox receiver email → **Send refund** → **Check status** once PayPal has processed it.
+- **History:** the **Payments** page lists every payment with its PayPal IDs and step-by-step history.
 
 ---
 
@@ -320,7 +334,7 @@ cd backend
 .venv/bin/python -m pytest        # Windows: .venv\Scripts\python -m pytest
 ```
 
-New suites: `tests/test_payments.py` (shortfall flow, refunds, scoping, failures, audit) and `tests/test_ai.py`
+PayPal and AI suites: `tests/test_payments.py` (payments, refunds, webhooks, lost replies, races, scoping, audit) and `tests/test_ai.py`
 (drafts-only behaviour, role limits, data minimisation, upstream errors).
 
 Browser smoke test (real Chromium, whole client flow, its own backend on port 8010):
@@ -329,6 +343,12 @@ Browser smoke test (real Chromium, whole client flow, its own backend on port 80
 backend/.venv/bin/python -m pip install playwright
 backend/.venv/bin/python -m playwright install chromium
 backend/.venv/bin/python e2e/smoke_test.py
+```
+
+PayPal browser test (payment, cancel, lost reply, refund; uses a fake PayPal, so no account is needed):
+
+```sh
+backend/.venv/bin/python e2e/paypal_flow_test.py
 ```
 
 To reset the demo data: `bash scripts/reset-demo.sh` (Windows: `scripts\reset-demo.bat`).
@@ -348,7 +368,8 @@ backend/
     audit.py           # hash-chained audit log
     rules.py           # maturity state, projected value, findings, health
     alerts.py          # alert engine
-    paypal.py          # PayPal sandbox client (Orders v2, Payouts)
+    paypal.py          # PayPal sandbox client (Orders v2, Payouts, webhook check)
+    payments.py        # payment rules: status changes, retries, reconciliation
     ai.py              # Anthropic client for the Deposit Copilot (text only)
     seed.py            # demo data
     routers/           # one module per API area (payments.py, ai.py, ...)
@@ -356,10 +377,11 @@ backend/
 frontend/src/
   lib/                 # typed API client, types, formatting
   components/          # ui primitives, layout, payments/, ai/
-  pages/               # one folder per screen (incl. PaymentReturn)
+  pages/               # one folder per screen (incl. Payments, PaymentReturn)
 e2e/                   # Playwright smoke test
 scripts/               # setup / run / reset-demo for Windows and macOS/Linux
 docs/USER-MANUAL.md    # full user manual
+docs/PAYPAL.md         # PayPal assessment and design
 samples/               # sample CSV for bulk import
 ```
 
@@ -408,5 +430,4 @@ and AI extraction of FDR details from scanned receipts (always officer-reviewed)
 
 ## License
 
-No license file has been added yet, so all rights are reserved by the authors until one is added. Add a `LICENSE`
-file (for example MIT) before others reuse the code.
+[MIT](LICENSE)

@@ -1,13 +1,12 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Wallet } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ApiError, api } from '@/lib/api';
 import { formatDateTime, inr } from '@/lib/format';
 import { Button } from '@/components/ui/button';
+import { SandboxBadge, money } from '@/components/payments/shared';
 import type { PaymentItem, PaymentOrder, PaypalConfig, ShortfallSummary } from '@/lib/types';
-
-const money = (value: number, currency: string) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
 
 /**
  * Shows an institution's deposit shortfall and lets the institution pay it through the PayPal sandbox.
@@ -48,12 +47,10 @@ export function PaypalShortfallCard() {
           <Wallet className="h-4 w-4 text-[var(--ink-2)]" />
           <h2 className="text-sm font-semibold text-[var(--ink)]">Security deposit shortfall</h2>
         </div>
-        <span className="rounded-full bg-[var(--info-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--info)]">
-          PayPal sandbox
-        </span>
+        <SandboxBadge />
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3 lg:grid-cols-5">
         <div>
           <div className="text-[var(--ink-3)]">Required</div>
           <div className="font-mono text-sm font-semibold">{inr(summary.required_deposit)}</div>
@@ -65,6 +62,10 @@ export function PaypalShortfallCard() {
         <div>
           <div className="text-[var(--ink-3)]">Paid via PayPal</div>
           <div className="font-mono text-sm font-semibold text-[var(--ok)]">{inr(summary.paid_via_paypal_inr)}</div>
+        </div>
+        <div>
+          <div className="text-[var(--ink-3)]">Awaiting PayPal</div>
+          <div className="font-mono text-sm font-semibold">{inr(summary.pending_inr)}</div>
         </div>
         <div>
           <div className="text-[var(--ink-3)]">Outstanding</div>
@@ -80,7 +81,8 @@ export function PaypalShortfallCard() {
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-[11px] text-[var(--ink-3)]">
             Charged as {money(summary.amount_to_charge, currency)} at the fixed demo rate of{' '}
-            {config?.inr_per_unit ?? '—'} INR per {currency}. Sandbox only: no real money moves.
+            {config?.inr_per_unit ?? '—'} INR per {currency}. Sandbox only: no real money moves. This records a payment; it
+            does not create an FDR.
           </p>
           <Button
             size="sm"
@@ -91,9 +93,16 @@ export function PaypalShortfallCard() {
             {startPayment.isPending ? 'Opening PayPal…' : `Pay ${money(summary.amount_to_charge, currency)} with PayPal`}
           </Button>
         </div>
-      ) : (
+      ) : summary.pending_inr > 0 ? (
+        <p className="mt-4 text-[11px] text-[var(--ink-2)]">
+          PayPal is still processing a payment. Nothing more is due unless it fails.{' '}
+          <Link to="/payments" className="font-medium text-[var(--primary)] hover:underline">
+            Check its status
+          </Link>
+        </p>
+      ) : summary.shortfall > 0 ? (
         <p className="mt-4 text-[11px] text-[var(--ok)]">The shortfall has been paid through PayPal.</p>
-      )}
+      ) : null}
 
       {topups.length > 0 && (
         <div className="mt-3 divide-y divide-[var(--line)] border-t border-[var(--line)]">

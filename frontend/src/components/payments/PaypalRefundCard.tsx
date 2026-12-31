@@ -6,10 +6,8 @@ import { ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTime, inr } from '@/lib/format';
 import { Button } from '@/components/ui/button';
-import type { PaymentItem, PaypalConfig } from '@/lib/types';
-
-const money = (value: number, currency: string) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
+import { PaymentStatusPill, SandboxBadge, money } from '@/components/payments/shared';
+import type { PaymentDetail, PaymentItem, PaypalConfig } from '@/lib/types';
 
 interface Props {
   fdrId: number;
@@ -19,7 +17,8 @@ interface Props {
 
 /**
  * Release refund through PayPal Payouts (sandbox). Visible on released deposits; only the
- * Competent Authority can send it, and a deposit can be refunded once.
+ * Competent Authority can send it, and a deposit can be refunded once. PayPal settles payouts after
+ * accepting them, so a sent refund is "Pending" until its status is read back.
  */
 export function PaypalRefundCard({ fdrId, fdrNumber, status }: Props) {
   const { user } = useAuth();
@@ -36,9 +35,10 @@ export function PaypalRefundCard({ fdrId, fdrNumber, status }: Props) {
   });
 
   const refund = useMutation({
-    mutationFn: () => api.post<PaymentItem>(`/payments/refund/${fdrId}`, { receiver_email: email.trim() }),
+    mutationFn: (receiver: string) =>
+      api.post<PaymentItem>(`/payments/refund/${fdrId}`, { receiver_email: receiver }),
     onSuccess: () => {
-      toast.success('Refund sent through PayPal (sandbox)');
+      toast.success('PayPal accepted the refund (sandbox)');
       queryClient.invalidateQueries({ queryKey: ['payments'] });
       queryClient.invalidateQueries({ queryKey: ['fdrs'] });
       queryClient.invalidateQueries({ queryKey: ['audit'] });
@@ -49,11 +49,22 @@ export function PaypalRefundCard({ fdrId, fdrNumber, status }: Props) {
     },
   });
 
+  const refresh = useMutation({
+    mutationFn: (id: number) => api.post<PaymentDetail>(`/payments/${id}/refresh`),
+    onSuccess: (payment) => {
+      toast.success(`PayPal status: ${payment.provider_status}`);
+      queryClient.invalidateQueries({ queryKey: ['payments'] });
+    },
+    onError: (err) => toast.error(err instanceof ApiError ? err.detail : 'Could not reach PayPal'),
+  });
+
   const refunds = (payments ?? []).filter((p) => p.kind === 'release_refund');
-  const done = refunds.find((p) => p.status === 'completed');
+  const sent = refunds.find((p) => p.status === 'completed' || p.status === 'pending');
+  const unconfirmed = refunds.find((p) => p.status === 'created');
+  const lastClosed = refunds.find((p) => p.status === 'failed' || p.status === 'refunded');
   if (status !== 'released' && refunds.length === 0) return null;
 
-  const canSend = user?.role === 'approver' && status === 'released' && !done;
+  const canSend = user?.role === 'approver' && status === 'released' && !sent;
   const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
 
   return (
@@ -63,26 +74,47 @@ export function PaypalRefundCard({ fdrId, fdrNumber, status }: Props) {
           <Banknote className="h-4 w-4 text-[var(--ink-2)]" />
           <h3 className="text-xs font-semibold text-[var(--ink)]">Refund via PayPal</h3>
         </div>
-        <span className="rounded-full bg-[var(--info-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--info)]">
-          PayPal sandbox
-        </span>
+        <SandboxBadge />
       </div>
 
-      {done ? (
-        <div className="space-y-1 text-xs">
-          <div className="font-medium text-[var(--ok)]">
-            Refund sent: {inr(done.amount_inr)} ({money(done.amount_charged, done.currency)})
+      {sent ? (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1 text-xs">
+            <div className="flex items-center gap-2 font-medium text-[var(--ink)]">
+              {inr(sent.amount_inr)} ({money(sent.amount_charged, sent.currency)})
+              <PaymentStatusPill status={sent.status} />
+            </div>
+            <div className="text-[11px] text-[var(--ink-3)]">
+              To {sent.receiver_email} · payout <span className="font-mono">{sent.paypal_payout_batch_id}</span> ·
+              PayPal says {sent.provider_status} · {formatDateTime(sent.updated_at)}
+            </div>
           </div>
-          <div className="text-[11px] text-[var(--ink-3)]">
-            Payout batch <span className="font-mono">{done.paypal_payout_batch_id}</span> · status{' '}
-            {done.provider_status} · to {done.receiver_email} · {formatDateTime(done.updated_at)}
-          </div>
+          {sent.status === 'pending' && user?.role === 'approver' && (
+            <Button size="sm" variant="outline" disabled={refresh.isPending} onClick={() => refresh.mutate(sent.id)}>
+              {refresh.isPending ? 'Checking…' : 'Check status'}
+            </Button>
+          )}
+        </div>
+      ) : canSend && unconfirmed ? (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[11px] text-[var(--warn)]">
+            PayPal has not confirmed the refund to {unconfirmed.receiver_email}. Sending it again repeats the same
+            request, so it cannot be paid twice.
+          </p>
+          <Button
+            size="sm"
+            disabled={!config?.enabled || refund.isPending}
+            onClick={() => refund.mutate(unconfirmed.receiver_email ?? '')}
+          >
+            {refund.isPending ? 'Sending…' : 'Send again'}
+          </Button>
         </div>
       ) : canSend ? (
         <div className="space-y-2">
           <p className="text-[11px] text-[var(--ink-3)]">
-            The release for FDR {fdrNumber} is sanctioned. Send the refund to the institution&apos;s PayPal account.
-            The amount is taken from the register; sandbox only, no real money moves.
+            The release for FDR {fdrNumber} is sanctioned. The FDR itself stays with the issuing bank; this sends a
+            sandbox transfer of the value on the register to the institution&apos;s PayPal account. No real money
+            moves.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
@@ -96,7 +128,7 @@ export function PaypalRefundCard({ fdrId, fdrNumber, status }: Props) {
             <Button
               size="sm"
               disabled={!config?.enabled || !emailOk || refund.isPending}
-              onClick={() => refund.mutate()}
+              onClick={() => refund.mutate(email.trim())}
               title={config?.enabled ? undefined : 'PayPal is not configured on the server'}
             >
               {refund.isPending ? 'Sending…' : 'Send refund'}
@@ -111,9 +143,11 @@ export function PaypalRefundCard({ fdrId, fdrNumber, status }: Props) {
         </p>
       )}
 
-      {refunds.some((p) => p.status === 'failed') && !done && (
+      {lastClosed && !sent && !unconfirmed && (
         <p className="text-[11px] text-[var(--risk)]">
-          Last attempt failed: {refunds.find((p) => p.status === 'failed')?.failure_reason}
+          {lastClosed.status === 'failed'
+            ? `Last attempt failed: ${lastClosed.failure_reason}`
+            : 'The last refund came back unclaimed. It can be sent again.'}
         </p>
       )}
     </div>

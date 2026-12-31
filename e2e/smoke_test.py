@@ -1,6 +1,6 @@
 """E2E Smoke Test and Screenshot Automation for Amanat.
 
-Flow per SIH26265 client specification (ZC-4):
+Flow:
 1. Admin login (Section Officer)
 2. View and capture Dashboard (KPIs, charts, activity)
 3. Register new FDR with live quarterly compound preview -> Save as Draft

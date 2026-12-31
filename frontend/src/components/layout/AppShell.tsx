@@ -18,6 +18,7 @@ import {
   X,
   FileUp,
   Mail,
+  Wallet,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
@@ -185,6 +186,7 @@ export const AppShell: React.FC = () => {
           allowedRoles: ['admin', 'reviewer', 'approver', 'auditor', 'institution'],
         },
         { label: 'Notices', to: '/notices', icon: Mail },
+        { label: 'Payments', to: '/payments', icon: Wallet },
         {
           label: 'Audit Log',
           to: '/audit',
@@ -227,6 +229,7 @@ export const AppShell: React.FC = () => {
     if (p === '/institutions') return [{ label: 'Records' }, { label: 'Institutions' }];
     if (p.startsWith('/institutions/')) return [{ label: 'Institutions', to: '/institutions' }, { label: 'Detail' }];
     if (p === '/notices') return [{ label: 'Records' }, { label: 'Notices & Letters' }];
+    if (p.startsWith('/payments')) return [{ label: 'Records' }, { label: 'Payments' }];
     if (p === '/audit') return [{ label: 'Records' }, { label: 'Audit Log' }];
     if (p === '/reports') return [{ label: 'Records' }, { label: 'Reports' }];
     if (p === '/settings') return [{ label: 'Admin' }, { label: 'Settings' }];

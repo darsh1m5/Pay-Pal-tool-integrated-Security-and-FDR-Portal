@@ -22,6 +22,7 @@ const ReportsPage = lazy(() => import('@/pages/Reports'));
 const SettingsPage = lazy(() => import('@/pages/Settings'));
 const ImportsPage = lazy(() => import('@/pages/Imports'));
 const NoticesPage = lazy(() => import('@/pages/Notices'));
+const PaymentsPage = lazy(() => import('@/pages/Payments'));
 const PaymentReturnPage = lazy(() => import('@/pages/PaymentReturn'));
 
 const PageFallback = () => (
@@ -182,6 +183,14 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<PageFallback />}>
             <NoticesPage />
+          </Suspense>
+        ),
+      },
+      {
+        path: 'payments',
+        element: (
+          <Suspense fallback={<PageFallback />}>
+            <PaymentsPage />
           </Suspense>
         ),
       },

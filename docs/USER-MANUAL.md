@@ -1,6 +1,6 @@
 # Amanat: User Manual
 
-*Security Deposit and FDR Management Portal: prototype for SIH26265 (AICTE, Regulation Bureau).*
+*Security Deposit and FDR Management Portal: prototype for a regulation bureau.*
 
 ## 1. What it does
 
@@ -65,7 +65,7 @@ audit trail.
 
 ## 6. Added from our side (innovation)
 
-| Feature | What it does | Why it matters for SIH26265 | How to test | Status |
+| Feature | What it does | Why it matters | How to test | Status |
 |---|---|---|---|---|
 | Health Check | Scores every FDR 0-100 with explainable rules (date errors, duplicates, shortfall vs required deposit, no lien to AICTE, missing document, bad IFSC, rate out of band, printed vs computed maturity mismatch, matured but unresolved) and shows the fix | Statement capability 3: discrepancy detection | Open **Health Check** in the sidebar. Inspect the overall average score, distribution buckets, and worst-performing deposits table. Click any deposit finding to view rule deduction details, remediation steps, and direct link to the instrument. | Done |
 | Provenance badge | Submitted vs Officer-verified; Bank-confirmed reserved for a real bank integration | Statement asks to separate submitted from confirmed data | Open any deposit detail page. Check provenance pill displays *Submitted* or *Officer verified* with verification timestamp and officer remark. *Bank-confirmed* is displayed in grey indicating mock bank verification not connected in prototype. | Done |
@@ -86,7 +86,7 @@ audit trail.
 
 ## 7. How this compares
 
-| | Amanat (this) | Typical FD tracker (FDMaker, Invest Plus) | Corporate guarantee suite (Finora) | Other SIH prototypes |
+| | Amanat (this) | Typical FD tracker (FDMaker, Invest Plus) | Corporate guarantee suite (Finora) | Other prototypes |
 |---|---|---|---|---|
 | Regulator view across institutions | Yes | No | No | Yes |
 | Approval, release and renewal workflow | Yes | No | Partly | Yes |

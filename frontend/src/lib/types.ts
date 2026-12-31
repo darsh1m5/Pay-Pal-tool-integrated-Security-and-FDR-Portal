@@ -505,17 +505,19 @@ export interface BureauMetrics {
 // ---------- PayPal payments (sandbox) ----------
 
 export type PaymentKind = 'shortfall_topup' | 'release_refund';
-export type PaymentStatus = 'created' | 'completed' | 'failed';
+export type PaymentStatus = 'created' | 'pending' | 'completed' | 'failed' | 'cancelled' | 'refunded';
 
 export interface PaypalConfig {
   enabled: boolean;
   environment: 'sandbox';
   currency: string;
   inr_per_unit: number;
+  webhooks_enabled: boolean;
 }
 
 export interface PaymentItem {
   id: number;
+  reference: string | null;
   kind: PaymentKind;
   status: PaymentStatus;
   institution_id: number;
@@ -538,12 +540,25 @@ export interface PaymentItem {
   updated_at: string;
 }
 
+export interface PaymentEvent {
+  at: string;
+  label: string;
+  actor: string | null;
+  source: string | null;
+}
+
+export interface PaymentDetail extends PaymentItem {
+  can_refresh: boolean;
+  events: PaymentEvent[];
+}
+
 export interface ShortfallSummary {
   institution_id: number;
   required_deposit: number;
   held: number;
   shortfall: number;
   paid_via_paypal_inr: number;
+  pending_inr: number;
   outstanding_inr: number;
   currency: string;
   amount_to_charge: number;
