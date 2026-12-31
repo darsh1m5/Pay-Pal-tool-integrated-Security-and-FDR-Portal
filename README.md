@@ -1,4 +1,4 @@
-# Amanat — Tamper-proof Security Deposit & FDR Portal
+# Amanat — Tamper-evident Security Deposit & FDR Portal
 
 *Every deposit, every deadline, on record.*
 
