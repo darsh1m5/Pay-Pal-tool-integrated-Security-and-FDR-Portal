@@ -266,7 +266,7 @@ def request_release(fdr_id: int, body: ReleaseIn, db: Db, user: AdminOrInstituti
             status_code=status.HTTP_409_CONFLICT,
             detail="Only an approved deposit can be released",
         )
-    if user.role == Role.institution and body.checklist is None:
+    if body.checklist is None:
         raise HTTPException(
             status_code=422,
             detail="Complete the release checklist before applying for release",

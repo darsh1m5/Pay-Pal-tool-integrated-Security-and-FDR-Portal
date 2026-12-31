@@ -53,8 +53,27 @@ _BOOTSTRAP_USERS = (
 )
 
 
+def _create_first_admin(db: Session) -> None:
+    """Outside demo mode the only account created is the one named in the environment."""
+    if not settings.admin_email or len(settings.admin_password) < 12:
+        logger.warning("No users exist. Set ADMIN_EMAIL and ADMIN_PASSWORD (12+ characters) and restart.")
+        return
+    db.add(
+        User(
+            name="Administrator",
+            email=settings.admin_email,
+            password_hash=hash_password(settings.admin_password),
+            role=Role.admin,
+        )
+    )
+    db.commit()
+
+
 def _seed_if_empty(db: Session) -> None:
     if db.scalar(select(func.count(User.id))):
+        return
+    if not settings.demo_mode:
+        _create_first_admin(db)
         return
     if settings.auto_seed and importlib.util.find_spec("app.seed") is not None:
         importlib.import_module("app.seed").run(db)
@@ -126,7 +145,7 @@ def _upgrade_paypal_transactions(conn: Connection) -> None:
 
 
 def _ensure_demo_users(db: Session) -> None:
-    """Idempotently insert missing demo users for Round R."""
+    """Idempotently insert missing demo users (demo mode only)."""
     if not db.scalar(select(User).where(User.email == "approver@fdrportal.demo")):
         db.add(
             User(
@@ -183,7 +202,8 @@ def init_database() -> None:
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     with SessionLocal() as db:
         _seed_if_empty(db)
-        _ensure_demo_users(db)
+        if settings.demo_mode:
+            _ensure_demo_users(db)
         _backfill_document_hashes(db)
         get_settings(db)
         run_alerts(db)

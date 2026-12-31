@@ -75,6 +75,7 @@ def managed_server(port: int = 8010):
     env["UPLOAD_DIR"] = str(tmp_uploads.resolve())
     env["RUN_SCHEDULER"] = "0"
     env["AUTO_SEED"] = "1"
+    env["DEMO_MODE"] = "1"
     env["PYTHONPATH"] = str(backend_dir)
     env["FRONTEND_DIST"] = str(dist_dir.resolve())
 
@@ -537,9 +538,9 @@ def run_smoke_test(base_url: str, headless: bool = True):
         page.screenshot(path=str(SCREENSHOTS_DIR / "17_bulk_import_complete.png"))
         print("  ✓ Bulk import previewed and committed 10 valid rows as drafts")
 
-        # 17. Round R 5-Role Full Lifecycle Flow
+        # 17. Five-role Full Lifecycle Flow
         # (Institution -> Reviewer Observation -> Reply -> Verify & Approve -> Release Request -> Reviewer Refusal -> Approver Sanction -> Notice Public Verify -> Auditor View)
-        print("\n[12/13] Testing Round R 5-Role Full Lifecycle Flow...")
+        print("\n[12/13] Testing Five-role Full Lifecycle Flow...")
 
         # Setup minimal PDF receipt fixture in temp
         minimal_pdf_bytes = (

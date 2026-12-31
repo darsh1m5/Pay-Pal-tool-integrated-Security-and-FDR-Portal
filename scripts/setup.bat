@@ -34,7 +34,7 @@ if not exist backend\.venv (
 echo [2/3] Installing backend requirements ...
 backend\.venv\Scripts\python -m pip install --upgrade pip
 if errorlevel 1 goto :fail
-backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
+backend\.venv\Scripts\python -m pip install -r backend\requirements-dev.txt
 if errorlevel 1 goto :fail
 
 echo [3/3] Installing frontend packages ...

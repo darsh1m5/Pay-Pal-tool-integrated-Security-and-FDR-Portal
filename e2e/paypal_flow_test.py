@@ -29,6 +29,7 @@ os.environ.update(
     UPLOAD_DIR=str(Path(tmp.name) / "uploads"),
     RUN_SCHEDULER="0",
     AUTO_SEED="1",
+    DEMO_MODE="1",
     APP_BASE_URL=BASE,
     PAYPAL_CLIENT_ID="e2e-client",
     PAYPAL_CLIENT_SECRET="e2e-secret",

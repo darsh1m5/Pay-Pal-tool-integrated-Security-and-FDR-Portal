@@ -12,6 +12,11 @@ if not exist frontend\node_modules (
     exit /b 1
 )
 
+rem Local runs default to demo mode; set DEMO_MODE=0 (env or .env) to turn it off.
+if not defined DEMO_MODE (
+    findstr /b "DEMO_MODE=" backend\.env .env >nul 2>&1 || set DEMO_MODE=1
+)
+
 echo === Amanat ===
 echo   App:       http://localhost:5173
 echo   API docs:  http://localhost:8000/docs

@@ -133,7 +133,7 @@ def test_release_cycle(client: TestClient, admin: dict[str, str], reviewer: dict
     requested = client.post(
         f"/api/fdrs/{fdr_id}/request-release",
         headers=admin,
-        json={"reason": "Programme discontinued; funds to be refunded."},
+        json={"reason": "Programme discontinued; funds to be refunded.", "checklist": {"affidavit_received": True, "no_pending_complaints": True, "matured_or_lock_in_complete": True, "bank_discharge_noted": True}},
     )
     assert requested.status_code == 200
     assert requested.json()["status"] == "release_requested"
@@ -166,7 +166,7 @@ def test_release_rejection_returns_to_approved(
     client.post(
         f"/api/fdrs/{fdr['id']}/request-release",
         headers=admin,
-        json={"reason": "Requested in error, testing the reject path."},
+        json={"reason": "Requested in error, testing the reject path.", "checklist": {"affidavit_received": True, "no_pending_complaints": True, "matured_or_lock_in_complete": True, "bank_discharge_noted": True}},
     )
     assert client.post(
         f"/api/fdrs/{fdr['id']}/decision",

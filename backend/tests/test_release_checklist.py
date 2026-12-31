@@ -137,17 +137,18 @@ def test_legacy_request_without_checklist(
     with SessionLocal() as db:
         fdr_id = _create_approved_fdr(db, "FDR-REL-LEGACY-01")
 
-    # 1. Request release with only reason (no checklist field)
+    # 1. A new request without a checklist is refused, even for an administrator
     resp = client.post(
         f"/api/fdrs/{fdr_id}/request-release",
-        json={"reason": "Legacy release request without pre-recorded checklist"},
+        json={"reason": "Release request without a checklist"},
         headers=admin,
     )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["status"] == "release_requested"
-    assert data["release_checklist"] is None
-    assert data["release_ready"] is None
+    assert resp.status_code == 422
+
+    # Records already awaiting release without a checklist (older data) still work
+    with SessionLocal() as db:
+        db.get(Fdr, fdr_id).status = FdrStatus.release_requested
+        db.commit()
 
     # 2. Approvals queue shows null release_checklist
     resp_appr = client.get("/api/approvals", headers=approver)

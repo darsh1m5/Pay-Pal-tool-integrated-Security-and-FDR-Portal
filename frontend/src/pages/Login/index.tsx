@@ -60,6 +60,15 @@ export default function LoginPage() {
     'Select a demo role to populate authorized credentials.'
   );
 
+  // Demo logins are offered only when the server says it is in demo mode.
+  const [demoMode, setDemoMode] = useState(false);
+  React.useEffect(() => {
+    fetch('/api/auth/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => setDemoMode(Boolean(c?.demo_mode)))
+      .catch(() => setDemoMode(false));
+  }, []);
+
   const selectRole = (email: string, pass: string, hint: string) => {
     setValue('email', email, { shouldValidate: true, shouldDirty: true });
     setValue('password', pass, { shouldValidate: true, shouldDirty: true });
@@ -188,7 +197,7 @@ export default function LoginPage() {
               </Button>
             </form>
 
-            {/* Demo credential hint box below form */}
+            {demoMode && (
             <div className="mt-6 rounded-[6px] border border-[var(--line)] bg-[var(--surface-2)] p-3">
               <div className="text-[11px] font-medium text-[var(--ink-2)] mb-2">
                 Demo logins (click to fill):
@@ -283,6 +292,7 @@ export default function LoginPage() {
                 </div>
               </div>
             </div>
+            )}
           </div>
         </div>
       </div>

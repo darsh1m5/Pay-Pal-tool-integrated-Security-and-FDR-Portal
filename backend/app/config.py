@@ -1,6 +1,7 @@
 """Runtime settings read from the environment, with an optional `.env` file."""
 
 import os
+import secrets
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -42,10 +43,26 @@ def _resolve_dir(value: str) -> Path:
 
 _load_dotenv()
 
+# Values that have appeared in this repository, so they must never sign anything.
+_PUBLISHED_KEYS = {"fdr-portal-local-development-key-change-me", "change-me-to-a-long-random-string"}
+
+
+def _secret_key() -> str:
+    """SECRET_KEY from the environment, else a random key generated once and kept in backend/data."""
+    value = os.environ.get("SECRET_KEY", "").strip()
+    if value and value not in _PUBLISHED_KEYS:
+        return value
+    path = BACKEND_DIR / "data" / "secret_key"
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_urlsafe(48), encoding="utf-8")
+        path.chmod(0o600)
+    return path.read_text(encoding="utf-8").strip()
+
 
 @dataclass(frozen=True)
 class Settings:
-    secret_key: str = os.environ.get("SECRET_KEY", "fdr-portal-local-development-key-change-me")
+    secret_key: str = _secret_key()
     database_url: str = _resolve_sqlite_url(os.environ.get("DATABASE_URL", "sqlite:///./data/fdr.db"))
     upload_dir: Path = _resolve_dir(os.environ.get("UPLOAD_DIR", "./uploads"))
     frontend_dist: Path = _resolve_dir(os.environ.get("FRONTEND_DIST", "../frontend/dist"))
@@ -64,6 +81,10 @@ class Settings:
     alert_interval_seconds: int = int(os.environ.get("ALERT_INTERVAL_SECONDS", "600"))
     run_scheduler: bool = os.environ.get("RUN_SCHEDULER", "1") != "0"
     auto_seed: bool = os.environ.get("AUTO_SEED", "1") != "0"
+    # Demo mode creates accounts with published passwords. Off unless asked for.
+    demo_mode: bool = os.environ.get("DEMO_MODE", "0") == "1"
+    admin_email: str = os.environ.get("ADMIN_EMAIL", "").strip().lower()
+    admin_password: str = os.environ.get("ADMIN_PASSWORD", "")
     # PayPal (sandbox only). Credentials come from the environment and are never sent to the browser.
     paypal_client_id: str = os.environ.get("PAYPAL_CLIENT_ID", "")
     paypal_client_secret: str = os.environ.get("PAYPAL_CLIENT_SECRET", "")

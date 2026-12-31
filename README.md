@@ -2,6 +2,7 @@
 
 *Every deposit, every deadline, on record.*
 
+[![CI](https://github.com/darsh1m5/Pay-Pal-tool-integrated-Security-and-FDR-Portal/actions/workflows/ci.yml/badge.svg)](https://github.com/darsh1m5/Pay-Pal-tool-integrated-Security-and-FDR-Portal/actions/workflows/ci.yml)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React_19-20232A?logo=react&logoColor=61DAFB)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -288,7 +289,9 @@ disabled and the rest of the app works normally.
 | `APP_BASE_URL` | Where PayPal returns the payer after approval | `http://localhost:5173` |
 | `ANTHROPIC_API_KEY` | Enables the AI Deposit Copilot | empty (Copilot off) |
 | `ANTHROPIC_MODEL` | Model used for drafts | `claude-sonnet-5-5` |
-| `SECRET_KEY` | JWT signing key. **Change it outside local demos** | development key |
+| `SECRET_KEY` | Signs logins and notices. Keys published in this repository are refused | random, generated once |
+| `DEMO_MODE` | `1` creates demo data and the demo logins below | `0` (the run scripts use `1`) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | First administrator when demo mode is off (12+ characters) | empty |
 | `DATABASE_URL` | SQLite location | `sqlite:///./data/fdr.db` |
 
 ### PayPal sandbox setup (about 5 minutes)
@@ -412,14 +415,16 @@ samples/               # sample CSV for bulk import
 
 ## Security notes
 
+- **Sign-in protection:** five failed attempts for an account block it from that address for five minutes. Demo accounts
+  exist only in demo mode.
 - **Server-side authorisation:** roles and institution scoping are enforced in the API for every endpoint.
 - **Tamper evidence:** the audit chain and HMAC-signed notices make silent edits detectable.
 - **Secrets:** PayPal and Anthropic keys live only in `backend/.env`; they are never sent to the browser, returned
   by an API, or included in error messages.
 - **Sandbox only:** the PayPal client is hard-wired to the sandbox host.
 - **AI safety:** the model returns text only, receives no free-text user input, and cannot act on records.
-- **Before any real deployment:** set a strong `SECRET_KEY`, change all demo passwords, put the app behind HTTPS, and
-  move from SQLite to a managed database.
+- **Before any real deployment:** start from an empty database with `DEMO_MODE=0`, set the first administrator, put the
+  app behind HTTPS, and move from SQLite to a managed database.
 
 ---
 

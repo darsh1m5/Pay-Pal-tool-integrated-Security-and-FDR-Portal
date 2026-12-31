@@ -28,7 +28,7 @@ fi
 
 echo "[2/3] Installing backend requirements ..."
 backend/.venv/bin/python -m pip install --upgrade pip
-backend/.venv/bin/python -m pip install -r backend/requirements.txt
+backend/.venv/bin/python -m pip install -r backend/requirements-dev.txt
 
 echo "[3/3] Installing frontend packages ..."
 (cd frontend && npm install)

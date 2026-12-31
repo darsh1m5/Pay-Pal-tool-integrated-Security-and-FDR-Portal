@@ -15,6 +15,8 @@ _TMP = Path(tempfile.mkdtemp(prefix="fdr-tests-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_TMP / 'test.db').as_posix()}"
 os.environ["UPLOAD_DIR"] = str(_TMP / "uploads")
 os.environ["RUN_SCHEDULER"] = "0"
+os.environ["DEMO_MODE"] = "1"
+os.environ["SECRET_KEY"] = "test-only-secret-key-not-used-anywhere-else"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

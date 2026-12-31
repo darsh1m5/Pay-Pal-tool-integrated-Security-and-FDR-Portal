@@ -12,6 +12,11 @@ if [ ! -d frontend/node_modules ]; then
     exit 1
 fi
 
+# Local runs default to demo mode; set DEMO_MODE=0 (env or .env) to turn it off.
+if [ -z "${DEMO_MODE:-}" ] && ! grep -qs '^DEMO_MODE=' backend/.env .env; then
+    export DEMO_MODE=1
+fi
+
 echo "=== Amanat ==="
 echo "  App:       http://localhost:5173"
 echo "  API docs:  http://localhost:8000/docs"
