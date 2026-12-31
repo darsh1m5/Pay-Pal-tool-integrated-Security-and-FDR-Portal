@@ -17,6 +17,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    text,
 )
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -328,15 +329,40 @@ class PaymentKind(StrEnum):
 
 
 class PaymentStatus(StrEnum):
-    created = "created"  # PayPal order exists, payer has not approved yet
-    completed = "completed"  # payment captured, or payout accepted by PayPal
+    created = "created"  # started; no confirmed result from PayPal yet
+    pending = "pending"  # PayPal has accepted it but the money has not settled
+    completed = "completed"  # PayPal confirms the money arrived
     failed = "failed"
+    cancelled = "cancelled"  # never paid: payer cancelled, or the order expired or was replaced
+    refunded = "refunded"  # the money went back to the sender
 
 
 class PaypalTransaction(Base):
-    """One PayPal sandbox movement: an institution's shortfall top-up or a release refund."""
+    """One PayPal sandbox movement: an institution's shortfall top-up or a release refund.
+
+    This is a payment record, not a deposit record: it never changes an FDR or the register.
+    Rows are only changed by `app.payments.transition`, which also writes the audit entry.
+    """
 
     __tablename__ = "paypal_transactions"
+    __table_args__ = (
+        # The database itself refuses a second live refund for a deposit...
+        Index(
+            "ux_paypal_live_refund",
+            "fdr_id",
+            unique=True,
+            sqlite_where=text("kind = 'release_refund' AND status IN ('created', 'pending', 'completed')"),
+            postgresql_where=text("kind = 'release_refund' AND status IN ('created', 'pending', 'completed')"),
+        ),
+        # ...and a second open order for an institution, however many tabs are clicked.
+        Index(
+            "ux_paypal_open_order",
+            "institution_id",
+            unique=True,
+            sqlite_where=text("kind = 'shortfall_topup' AND status = 'created'"),
+            postgresql_where=text("kind = 'shortfall_topup' AND status = 'created'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[PaymentKind] = mapped_column(_enum(PaymentKind, 24), index=True)
@@ -347,6 +373,9 @@ class PaypalTransaction(Base):
     currency: Mapped[str] = mapped_column(String(3))
     amount_charged: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     fx_rate: Mapped[Decimal] = mapped_column(Numeric(12, 4))
+    # Our own reference, sent to PayPal as custom_id / sender_batch_id and used as idempotency key.
+    reference: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    approve_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     paypal_order_id: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
     paypal_capture_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     paypal_payout_batch_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -361,6 +390,20 @@ class PaypalTransaction(Base):
     institution: Mapped[Institution] = relationship()
     fdr: Mapped[Fdr | None] = relationship()
     created_by: Mapped[User | None] = relationship()
+
+
+class PaypalWebhookEvent(Base):
+    """Every verified webhook that was handled, so a redelivered event is a no-op."""
+
+    __tablename__ = "paypal_webhook_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(64), unique=True)
+    event_type: Mapped[str] = mapped_column(String(80))
+    transaction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("paypal_transactions.id"), nullable=True, index=True
+    )
+    received_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class Observation(Base):

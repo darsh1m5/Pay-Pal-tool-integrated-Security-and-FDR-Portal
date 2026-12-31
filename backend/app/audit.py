@@ -51,7 +51,16 @@ ACTION_LABELS: dict[str, str] = {
     "ai.draft_generated": "AI draft generated",
     "payment.order_created": "PayPal order created",
     "payment.captured": "PayPal payment received",
+    "payment.declined": "PayPal payment method declined",
+    "payment.pending": "PayPal payment pending",
+    "payment.failed": "PayPal payment failed",
+    "payment.cancelled": "PayPal payment cancelled",
+    "payment.reversed": "PayPal payment returned to payer",
+    "payment.status_updated": "PayPal status updated",
+    "payment.refund_started": "PayPal refund started",
     "payment.refund_sent": "PayPal refund sent",
+    "payment.refund_settled": "PayPal refund settled",
+    "payment.refund_returned": "PayPal refund returned unclaimed",
     "payment.refund_failed": "PayPal refund failed",
 }
 

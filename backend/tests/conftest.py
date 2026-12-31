@@ -1,10 +1,11 @@
-"""Shared fixtures: one temp SQLite database per pytest session, seeded once.
+"""Shared fixtures: one temp SQLite database, seeded once and restored before every test module.
 
 The environment is set at import time, before any `app` module is imported,
 because `app.config` reads the environment when it is first imported.
 """
 
 import os
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -17,6 +18,7 @@ os.environ["RUN_SCHEDULER"] = "0"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.db import engine  # noqa: E402
 from app.main import app  # noqa: E402
 
 ADMIN = {"email": "admin@fdrportal.demo", "password": "Admin@2026"}
@@ -32,6 +34,27 @@ INST_BUNDELKHAND = {"email": "bundelkhand.skills@fdrportal.demo", "password": "I
 def client() -> TestClient:
     with TestClient(app) as test_client:
         yield test_client
+
+
+def _copy_db(source: Path, target: Path) -> None:
+    with sqlite3.connect(source) as src, sqlite3.connect(target) as dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+
+
+@pytest.fixture(scope="session")
+def _seeded_db(client: TestClient, admin: dict[str, str]) -> Path:
+    snapshot = _TMP / "seeded.db"
+    _copy_db(_TMP / "test.db", snapshot)
+    return snapshot
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _fresh_db(_seeded_db: Path) -> None:
+    """Rows added or deleted by one module must not change what the next one sees."""
+    engine.dispose()
+    _copy_db(_seeded_db, _TMP / "test.db")
 
 
 def login(client: TestClient, credentials: dict[str, str]) -> dict[str, str]:

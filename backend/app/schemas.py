@@ -650,10 +650,12 @@ class PaypalConfigOut(BaseModel):
     environment: Literal["sandbox"] = "sandbox"
     currency: str
     inr_per_unit: float
+    webhooks_enabled: bool
 
 
 class PaymentItem(BaseModel):
     id: int
+    reference: str | None
     kind: PaymentKind
     status: PaymentStatus
     institution_id: int
@@ -676,12 +678,25 @@ class PaymentItem(BaseModel):
     updated_at: datetime
 
 
+class PaymentEvent(BaseModel):
+    at: datetime
+    label: str
+    actor: str | None
+    source: str | None
+
+
+class PaymentDetail(PaymentItem):
+    can_refresh: bool
+    events: list[PaymentEvent]
+
+
 class ShortfallSummary(BaseModel):
     institution_id: int
     required_deposit: float
     held: float
     shortfall: float
     paid_via_paypal_inr: float
+    pending_inr: float
     outstanding_inr: float
     currency: str
     amount_to_charge: float

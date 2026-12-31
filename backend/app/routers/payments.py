@@ -1,36 +1,42 @@
-"""PayPal sandbox payments: institutions pay a deposit shortfall, the bureau refunds a released deposit.
+"""PayPal sandbox endpoints: pay a shortfall, refund a release, payment history and the webhook.
 
-Every movement is stored in `paypal_transactions` and written to the hash-chained audit log, so a
-payment is as provable as any other action in the portal. Amounts are always computed on the server
-from the register; the browser never supplies a price.
+Amounts are always computed on the server from the register; the browser never supplies a price or
+a status. The rules live in `app.payments`; this module handles access, input and output.
 """
 
+import json
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from decimal import Decimal
-from typing import Annotated
-from uuid import uuid4
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, paypal
-from app.audit import write_audit
+from app import config, payments, paypal
+from app.audit import action_label
 from app.db import get_db
 from app.models import (
     AuditEntity,
-    Fdr,
+    AuditLog,
     FdrStatus,
     Institution,
     PaymentKind,
     PaymentStatus,
     PaypalTransaction,
+    PaypalWebhookEvent,
     Role,
     User,
 )
+from app.paypal import PaypalError
 from app.routers.fdrs import load_fdr
-from app.rules import RuleContext, fdr_projected_value
 from app.schemas import (
     PaymentCaptureIn,
+    PaymentDetail,
+    PaymentEvent,
     PaymentItem,
     PaymentOrderOut,
     PaypalConfigOut,
@@ -38,9 +44,14 @@ from app.schemas import (
     ShortfallOrderIn,
     ShortfallSummary,
 )
-from app.security import AdminOrInstitutionUser, ApproverUser, CurrentUser
+from app.security import AdminOrInstitutionUser, ApproverUser, CurrentUser, require_role
+
+logger = logging.getLogger("fdr_portal")
 
 router = APIRouter(prefix="/payments", tags=["payments"])
+
+# PayPal calls this one: no login, authenticated by its signature instead.
+webhook_router = APIRouter(prefix="/payments", tags=["payments"])
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -48,6 +59,7 @@ Db = Annotated[Session, Depends(get_db)]
 def _serialize(tx: PaypalTransaction) -> PaymentItem:
     return PaymentItem(
         id=tx.id,
+        reference=tx.reference,
         kind=tx.kind,
         status=tx.status,
         institution_id=tx.institution_id,
@@ -71,7 +83,7 @@ def _serialize(tx: PaypalTransaction) -> PaymentItem:
     )
 
 
-def _load_tx(db: Session, tx_id: int) -> PaypalTransaction:
+def _load_tx(db: Session, tx_id: int, user: User) -> PaypalTransaction:
     tx = db.scalar(
         select(PaypalTransaction)
         .options(
@@ -81,9 +93,34 @@ def _load_tx(db: Session, tx_id: int) -> PaypalTransaction:
         )
         .where(PaypalTransaction.id == tx_id)
     )
-    if tx is None:
+    # Same answer for "unknown" and "someone else's", so ids cannot be probed.
+    if tx is None or (user.role == Role.institution and tx.institution_id != user.institution_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment not found")
     return tx
+
+
+def _load_order(db: Session, order_id: str, user: User) -> PaypalTransaction:
+    tx_id = db.scalar(
+        select(PaypalTransaction.id).where(
+            PaypalTransaction.paypal_order_id == order_id,
+            PaypalTransaction.kind == PaymentKind.shortfall_topup,
+        )
+    )
+    return _load_tx(db, tx_id or 0, user)
+
+
+@contextmanager
+def _committing(db: Session) -> Iterator[None]:
+    """Commit on success, and also when the answer is an error the user must see.
+
+    A declined or expired payment is still a fact worth recording. Unexpected errors roll back.
+    """
+    try:
+        yield
+    except HTTPException:
+        db.commit()
+        raise
+    db.commit()
 
 
 def _scoped_institution(db: Session, user: User, institution_id: int | None) -> Institution:
@@ -97,31 +134,6 @@ def _scoped_institution(db: Session, user: User, institution_id: int | None) -> 
     return inst
 
 
-def _summary(db: Session, inst: Institution) -> ShortfallSummary:
-    ctx = RuleContext.load(db)
-    shortfall = ctx.shortfall(inst.id)
-    paid = db.scalar(
-        select(func.coalesce(func.sum(PaypalTransaction.amount_inr), 0)).where(
-            PaypalTransaction.institution_id == inst.id,
-            PaypalTransaction.kind == PaymentKind.shortfall_topup,
-            PaypalTransaction.status == PaymentStatus.completed,
-        )
-    )
-    paid_inr = float(paid or 0)
-    outstanding = max(0.0, round(shortfall - paid_inr, 2))
-    charge, _rate = paypal.inr_to_charge(outstanding) if outstanding > 0 else (Decimal("0"), Decimal("0"))
-    return ShortfallSummary(
-        institution_id=inst.id,
-        required_deposit=float(inst.required_deposit),
-        held=float(ctx.held_by_institution.get(inst.id, 0.0)),
-        shortfall=shortfall,
-        paid_via_paypal_inr=paid_inr,
-        outstanding_inr=outstanding,
-        currency=config.settings.paypal_currency,
-        amount_to_charge=float(charge),
-    )
-
-
 @router.get("/config", response_model=PaypalConfigOut)
 def paypal_config(user: CurrentUser) -> PaypalConfigOut:
     # Never returns credentials: only whether PayPal is switched on and how amounts are converted.
@@ -129,200 +141,68 @@ def paypal_config(user: CurrentUser) -> PaypalConfigOut:
         enabled=paypal.is_configured(),
         currency=config.settings.paypal_currency,
         inr_per_unit=config.settings.paypal_inr_per_unit,
+        webhooks_enabled=paypal.is_configured() and bool(config.settings.paypal_webhook_id),
     )
 
 
 @router.get("/shortfall", response_model=ShortfallSummary)
 def shortfall_summary(db: Db, user: CurrentUser, institution_id: int | None = None) -> ShortfallSummary:
-    return _summary(db, _scoped_institution(db, user, institution_id))
+    inst = _scoped_institution(db, user, institution_id)
+    now = payments.position(db, inst)
+    charge = paypal.inr_to_charge(now.outstanding)[0] if now.outstanding > 0 else Decimal("0")
+    return ShortfallSummary(
+        institution_id=inst.id,
+        required_deposit=float(inst.required_deposit),
+        held=now.held,
+        shortfall=float(now.shortfall),
+        paid_via_paypal_inr=float(now.paid),
+        pending_inr=float(now.pending),
+        outstanding_inr=float(now.outstanding),
+        currency=config.settings.paypal_currency,
+        amount_to_charge=float(charge),
+    )
 
 
 @router.post("/shortfall/order", response_model=PaymentOrderOut, status_code=status.HTTP_201_CREATED)
 def create_shortfall_order(body: ShortfallOrderIn, db: Db, user: AdminOrInstitutionUser) -> PaymentOrderOut:
     paypal.require_configured()
     inst = _scoped_institution(db, user, body.institution_id)
-    summary = _summary(db, inst)
-    if summary.outstanding_inr <= 0:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No shortfall is outstanding for this institution")
-
-    charge, rate = paypal.inr_to_charge(summary.outstanding_inr)
-    reference = f"AMN-SF-{inst.id}-{uuid4().hex[:10].upper()}"
-    # The PayPal call happens before any database write so no transaction or audit lock is held during it.
-    order_id, approve_url = paypal.create_order(
-        amount=charge,
-        currency=config.settings.paypal_currency,
-        reference=reference,
-        description=f"Security deposit top-up for {inst.name} ({inst.aicte_id})",
-        return_url=f"{config.settings.app_base_url}/payments/return",
-        cancel_url=f"{config.settings.app_base_url}/?paypal=cancelled",
-        request_id=reference,
-    )
-    tx = PaypalTransaction(
-        kind=PaymentKind.shortfall_topup,
-        status=PaymentStatus.created,
-        institution_id=inst.id,
-        amount_inr=Decimal(str(summary.outstanding_inr)),
-        currency=config.settings.paypal_currency,
-        amount_charged=charge,
-        fx_rate=rate,
-        paypal_order_id=order_id,
-        provider_status="CREATED",
-        created_by_id=user.id,
-    )
-    db.add(tx)
-    db.flush()
-    write_audit(
-        db,
-        actor=user,
-        action="payment.order_created",
-        entity=AuditEntity.payment,
-        entity_id=tx.id,
-        detail={
-            "kind": tx.kind.value,
-            "institution_id": inst.id,
-            "amount_inr": summary.outstanding_inr,
-            "amount_charged": float(charge),
-            "currency": tx.currency,
-            "paypal_order_id": order_id,
-        },
-    )
-    db.commit()
-    return PaymentOrderOut(transaction_id=tx.id, order_id=order_id, approve_url=approve_url)
+    with _committing(db):
+        tx, approve_url = payments.start_topup(db, inst, user)
+    return PaymentOrderOut(transaction_id=tx.id, order_id=str(tx.paypal_order_id), approve_url=approve_url)
 
 
 @router.post("/shortfall/capture", response_model=PaymentItem)
 def capture_shortfall(body: PaymentCaptureIn, db: Db, user: AdminOrInstitutionUser) -> PaymentItem:
     paypal.require_configured()
-    tx = db.scalar(
-        select(PaypalTransaction).where(
-            PaypalTransaction.paypal_order_id == body.order_id,
-            PaypalTransaction.kind == PaymentKind.shortfall_topup,
-        )
-    )
-    # Same answer for "unknown" and "someone else's" so order ids cannot be probed.
-    if tx is None or (user.role == Role.institution and tx.institution_id != user.institution_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment not found")
-    if tx.status == PaymentStatus.completed:
-        return _serialize(_load_tx(db, tx.id))  # already captured: safe to call again
+    tx = _load_order(db, body.order_id, user)
+    with _committing(db):
+        payments.confirm_topup(db, tx, user, "return")
+    return _serialize(tx)
 
-    result = paypal.capture_order(body.order_id, request_id=f"capture-{tx.paypal_order_id}")
-    if result["status"] != "COMPLETED" or (result["capture_status"] and result["capture_status"] != "COMPLETED"):
-        tx.status = PaymentStatus.failed
-        tx.provider_status = (result["capture_status"] or result["status"] or "UNKNOWN")[:40]
-        tx.failure_reason = "PayPal did not complete the payment"
-        db.commit()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PayPal did not complete the payment")
 
-    tx.status = PaymentStatus.completed
-    tx.paypal_capture_id = result["capture_id"]
-    tx.payer_email = result["payer_email"]
-    tx.provider_status = "COMPLETED"
-    write_audit(
-        db,
-        actor=user,
-        action="payment.captured",
-        entity=AuditEntity.payment,
-        entity_id=tx.id,
-        detail={
-            "kind": tx.kind.value,
-            "institution_id": tx.institution_id,
-            "amount_inr": float(tx.amount_inr),
-            "amount_charged": float(tx.amount_charged),
-            "currency": tx.currency,
-            "paypal_order_id": tx.paypal_order_id,
-            "paypal_capture_id": tx.paypal_capture_id,
-        },
-    )
-    db.commit()
-    return _serialize(_load_tx(db, tx.id))
+@router.post("/shortfall/cancel", response_model=PaymentItem)
+def cancel_shortfall(body: PaymentCaptureIn, db: Db, user: AdminOrInstitutionUser) -> PaymentItem:
+    paypal.require_configured()
+    tx = _load_order(db, body.order_id, user)
+    with _committing(db):
+        payments.cancel_topup(db, tx, user)
+    return _serialize(tx)
 
 
 @router.post("/refund/{fdr_id}", response_model=PaymentItem, status_code=status.HTTP_201_CREATED)
 def refund_release(fdr_id: int, body: RefundIn, db: Db, user: ApproverUser) -> PaymentItem:
     """Competent Authority sends the refund for a deposit that has already been sanctioned for release."""
     paypal.require_configured()
-    fdr: Fdr = load_fdr(db, fdr_id, user)
+    fdr = load_fdr(db, fdr_id, user)
     if fdr.status != FdrStatus.released:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only a released deposit can be refunded. Sanction the release first.",
         )
-    existing = db.scalar(
-        select(PaypalTransaction).where(
-            PaypalTransaction.kind == PaymentKind.release_refund,
-            PaypalTransaction.fdr_id == fdr.id,
-            PaypalTransaction.status.in_([PaymentStatus.created, PaymentStatus.completed]),
-        )
-    )
-    if existing is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This deposit has already been refunded")
-
-    amount_inr = float(fdr.maturity_amount) if fdr.maturity_amount is not None else fdr_projected_value(fdr)
-    charge, rate = paypal.inr_to_charge(amount_inr)
-    tx = PaypalTransaction(
-        kind=PaymentKind.release_refund,
-        status=PaymentStatus.created,
-        institution_id=fdr.institution_id,
-        fdr_id=fdr.id,
-        amount_inr=Decimal(str(amount_inr)),
-        currency=config.settings.paypal_currency,
-        amount_charged=charge,
-        fx_rate=rate,
-        receiver_email=body.receiver_email,
-        created_by_id=user.id,
-    )
-    # One stable batch id per deposit: PayPal itself refuses a second payout with the same id,
-    # so a retry after a timeout can never pay the same deposit twice.
-    try:
-        result = paypal.create_payout(
-            batch_id=f"amanat-refund-fdr{fdr.id}",
-            item_id=f"fdr-{fdr.id}",
-            receiver_email=body.receiver_email,
-            amount=charge,
-            currency=config.settings.paypal_currency,
-            note=f"Refund of security deposit FDR {fdr.fdr_number} ({fdr.institution.name})",
-        )
-    except HTTPException as exc:
-        tx.status = PaymentStatus.failed
-        tx.failure_reason = str(exc.detail)[:300]
-        db.add(tx)
-        db.flush()
-        write_audit(
-            db,
-            actor=user,
-            action="payment.refund_failed",
-            entity=AuditEntity.payment,
-            entity_id=tx.id,
-            fdr_id=fdr.id,
-            detail={"kind": tx.kind.value, "amount_inr": amount_inr, "reason": tx.failure_reason},
-        )
-        db.commit()
-        raise
-
-    tx.status = PaymentStatus.completed
-    tx.paypal_payout_batch_id = result["payout_batch_id"]
-    tx.provider_status = result["batch_status"][:40]
-    db.add(tx)
-    db.flush()
-    write_audit(
-        db,
-        actor=user,
-        action="payment.refund_sent",
-        entity=AuditEntity.payment,
-        entity_id=tx.id,
-        fdr_id=fdr.id,
-        detail={
-            "kind": tx.kind.value,
-            "institution_id": fdr.institution_id,
-            "amount_inr": amount_inr,
-            "amount_charged": float(charge),
-            "currency": tx.currency,
-            "paypal_payout_batch_id": tx.paypal_payout_batch_id,
-            "batch_status": tx.provider_status,
-        },
-    )
-    db.commit()
-    return _serialize(_load_tx(db, tx.id))
+    with _committing(db):
+        tx = payments.send_refund(db, fdr, body.receiver_email, user)
+    return _serialize(tx)
 
 
 @router.get("", response_model=list[PaymentItem])
@@ -331,6 +211,8 @@ def list_payments(
     user: CurrentUser,
     fdr_id: int | None = None,
     institution_id: int | None = None,
+    kind: PaymentKind | None = None,
+    status: PaymentStatus | None = None,
 ) -> list[PaymentItem]:
     stmt = (
         select(PaypalTransaction)
@@ -347,4 +229,115 @@ def list_payments(
         stmt = stmt.where(PaypalTransaction.institution_id == institution_id)
     if fdr_id is not None:
         stmt = stmt.where(PaypalTransaction.fdr_id == fdr_id)
+    if kind is not None:
+        stmt = stmt.where(PaypalTransaction.kind == kind)
+    if status is not None:
+        stmt = stmt.where(PaypalTransaction.status == status)
     return [_serialize(tx) for tx in db.scalars(stmt).all()]
+
+
+# Roles that may act on payments. Reviewers and auditors can read them but change nothing.
+_PAYMENT_ROLES = (Role.admin, Role.approver, Role.institution)
+PaymentUser = Annotated[User, Depends(require_role(*_PAYMENT_ROLES))]
+
+
+def _detail(db: Session, tx: PaypalTransaction, user: User) -> PaymentDetail:
+    history = db.scalars(
+        select(AuditLog)
+        .options(selectinload(AuditLog.actor))
+        .where(AuditLog.entity == AuditEntity.payment, AuditLog.entity_id == tx.id)
+        .order_by(AuditLog.id)
+    ).all()
+    return PaymentDetail(
+        **_serialize(tx).model_dump(),
+        can_refresh=user.role in _PAYMENT_ROLES and paypal.is_configured() and payments.can_refresh(tx),
+        events=[
+            PaymentEvent(
+                at=row.at,
+                label=action_label(row.action),
+                actor=row.actor.name if row.actor else None,
+                source=row.detail.get("source"),
+            )
+            for row in history
+        ],
+    )
+
+
+@router.get("/{payment_id}", response_model=PaymentDetail)
+def payment_detail(payment_id: int, db: Db, user: CurrentUser) -> PaymentDetail:
+    return _detail(db, _load_tx(db, payment_id, user), user)
+
+
+@router.post("/{payment_id}/refresh", response_model=PaymentDetail)
+def refresh_payment(payment_id: int, db: Db, user: PaymentUser) -> PaymentDetail:
+    """Ask PayPal for the current status. Useful where webhooks cannot reach the server."""
+    paypal.require_configured()
+    tx = _load_tx(db, payment_id, user)
+    if payments.can_refresh(tx):
+        with _committing(db):
+            payments.refresh(db, tx, user, "status check")
+    return _detail(db, tx, user)
+
+
+_MAX_EVENT_BYTES = 256 * 1024
+
+
+async def _raw_event(request: Request) -> bytes:
+    """The body exactly as received (the signature covers the bytes), with a size limit."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > _MAX_EVENT_BYTES:
+            raise HTTPException(status_code=413, detail="Event too large")
+    return bytes(raw)
+
+
+@webhook_router.post("/webhook", include_in_schema=False)
+def paypal_webhook(request: Request, db: Db, raw: Annotated[bytes, Depends(_raw_event)]) -> dict[str, str]:
+    """Signed notification from PayPal.
+
+    The event only says *which* payment to look at. Its status is then read from the PayPal API,
+    so late, repeated or out-of-order events cannot record anything false. Any error answer makes
+    PayPal deliver the event again.
+    """
+    if not (paypal.is_configured() and config.settings.paypal_webhook_id):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Webhooks are not configured")
+    try:
+        event: Any = json.loads(raw)
+    except ValueError:
+        event = None
+    event_id = event.get("id") if isinstance(event, dict) else None
+    if not isinstance(event_id, str) or not 0 < len(event_id) <= 64:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not a PayPal event")
+    if not paypal.verify_webhook(request.headers, raw):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid webhook signature")
+    if db.scalar(select(PaypalWebhookEvent.id).where(PaypalWebhookEvent.event_id == event_id)):
+        return {"status": "duplicate"}
+
+    event_type = str(event.get("event_type") or "")[:80]
+    resource = event.get("resource")
+    tx = payments.find_for_event(db, resource) if isinstance(resource, dict) else None
+    if tx is not None:
+        try:
+            if event_type == "CHECKOUT.ORDER.APPROVED":
+                # The payer pressed "Pay now" but may have closed the tab before returning to Amanat.
+                if tx.status == PaymentStatus.created:
+                    payments.confirm_topup(db, tx, None, "webhook")
+            elif tx.kind == PaymentKind.shortfall_topup or tx.paypal_payout_batch_id:
+                payments.refresh(db, tx, None, "webhook")
+            else:  # the payout's own reply has not been stored yet; ask PayPal to deliver this again
+                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Try again later")
+        except PaypalError:
+            db.rollback()
+            raise
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_409_CONFLICT:
+                raise
+            logger.info("PayPal event %s: %s", event_id, exc.detail)  # refused for a recorded reason
+    db.add(PaypalWebhookEvent(event_id=event_id, event_type=event_type, transaction_id=tx.id if tx else None))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "duplicate"}
+    return {"status": "processed" if tx else "ignored"}

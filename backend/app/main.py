@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func, inspect, select, text
+from sqlalchemy import Connection, func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app import models  # noqa: F401  (registers tables on Base.metadata)
@@ -95,7 +95,34 @@ def _ensure_schema_columns(bind_engine) -> None:
                 conn.execute(text("ALTER TABLE documents ADD COLUMN doc_type VARCHAR(32) DEFAULT 'fdr_receipt'"))
             if "sha256" not in cols:
                 conn.execute(text("ALTER TABLE documents ADD COLUMN sha256 VARCHAR(64)"))
+        if "paypal_transactions" in tables:
+            cols = {c["name"] for c in inspector.get_columns("paypal_transactions")}
+            if "reference" not in cols:
+                _upgrade_paypal_transactions(conn)
         conn.commit()
+
+
+def _upgrade_paypal_transactions(conn: Connection) -> None:
+    """Bring a table from the first PayPal version up to date, once."""
+    conn.execute(text("ALTER TABLE paypal_transactions ADD COLUMN reference VARCHAR(64)"))
+    conn.execute(text("ALTER TABLE paypal_transactions ADD COLUMN approve_url VARCHAR(500)"))
+    # It opened a new order on every click; those orders were never captured, so keep only the newest.
+    conn.execute(
+        text(
+            "UPDATE paypal_transactions SET status = 'cancelled' WHERE kind = 'shortfall_topup' "
+            "AND status = 'created' AND id NOT IN (SELECT MAX(id) FROM paypal_transactions "
+            "WHERE kind = 'shortfall_topup' AND status = 'created' GROUP BY institution_id)"
+        )
+    )
+    # It called a payout "completed" as soon as PayPal accepted it; the real result was never read.
+    conn.execute(
+        text(
+            "UPDATE paypal_transactions SET status = 'pending' WHERE kind = 'release_refund' "
+            "AND status = 'completed' AND COALESCE(provider_status, '') <> 'SUCCESS'"
+        )
+    )
+    for index in models.PaypalTransaction.__table__.indexes:
+        index.create(conn, checkfirst=True)
 
 
 def _ensure_demo_users(db: Session) -> None:
@@ -278,6 +305,7 @@ def create_app() -> FastAPI:
         app.include_router(module.router, prefix="/api")
 
     app.include_router(notices.public_router, prefix="/api")
+    app.include_router(payments.webhook_router, prefix="/api")
 
     _mount_frontend(app)
     return app

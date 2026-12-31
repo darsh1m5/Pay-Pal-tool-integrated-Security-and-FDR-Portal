@@ -67,6 +67,8 @@ class Settings:
     # PayPal (sandbox only). Credentials come from the environment and are never sent to the browser.
     paypal_client_id: str = os.environ.get("PAYPAL_CLIENT_ID", "")
     paypal_client_secret: str = os.environ.get("PAYPAL_CLIENT_SECRET", "")
+    # ID of the webhook registered for this app. Without it, incoming webhooks are refused.
+    paypal_webhook_id: str = os.environ.get("PAYPAL_WEBHOOK_ID", "").strip()
     paypal_currency: str = os.environ.get("PAYPAL_CURRENCY", "USD").strip().upper() or "USD"
     paypal_inr_per_unit: float = float(os.environ.get("PAYPAL_INR_PER_UNIT", "83") or "83")
     # AI drafting assistant (Anthropic Messages API). Optional: without a key the Copilot buttons are disabled.
