@@ -139,6 +139,24 @@ Design decisions (more in [docs/PAYPAL.md](docs/PAYPAL.md)):
 - **Secrets stay on the server.** The client secret is read from the environment and is never returned by any
   endpoint or written to logs.
 
+### Tested in the PayPal sandbox
+
+On 31 December 2026 both flows were run by hand against PayPal's real sandbox, with test accounts and test money:
+
+| Flow | Result | PayPal ID |
+|---|---|---|
+| Shortfall payment of ₹35,00,000 | Received: $42,168.67 at the demo rate of 83 | Capture `5DP188535M4945105` |
+| Release refund of ₹42,78,817 | Pending, then settled: $515.52 at a demo rate of 8300 | Payout `GKCF5GB4HZQ4Y` |
+
+An earlier order was cancelled without a charge. Afterwards the audit log's integrity check reported *Intact* for all
+190 entries. Webhooks were not part of this run: they are covered by automated tests with a fake PayPal only.
+
+![Payment received](docs/images/paypal-received.png)
+
+![Refund settled by PayPal](docs/images/paypal-refund.png)
+
+![Audit log with every PayPal step, checked and intact](docs/images/audit-intact.png)
+
 ---
 
 ## AI Deposit Copilot
@@ -173,7 +191,7 @@ reproducible, so the AI only helps people communicate them.
 hash(n) = SHA256( hash(n-1) || canonical_json(entry n) ),   hash(0) = "GENESIS"
 ```
 
-Editing or deleting any past entry changes its hash and breaks every hash after it. **Verify integrity** (Audit Log
+Editing or deleting any past entry changes its hash and breaks every hash after it. **Check the record** (Audit Log
 page) re-computes the whole chain and reports *Intact* or the first broken entry.
 
 **Verifiable notices.** Each issued letter gets a sequential reference and an HMAC-SHA256 code over its contents. The
@@ -275,15 +293,19 @@ disabled and the rest of the app works normally.
 
 ### PayPal sandbox setup (about 5 minutes)
 
-1. Log in at <https://developer.paypal.com/dashboard/> → **Apps & Credentials → Sandbox → Create App**
-   (type **Merchant**). No real merchant account is needed.
-2. Copy the **Client ID** and **Secret** into `backend/.env`.
-3. On the app page, make sure **Payouts** is enabled.
-4. Under **Sandbox → Accounts**, use the *Personal* account to pay and the *Business* account to receive refunds.
-5. Restart the backend (keys are read at startup).
+1. Log in at <https://developer.paypal.com/dashboard/> and keep the switch on **Sandbox**.
+2. Under **Testing Tools → Sandbox Accounts**, create two accounts with country **United States**: one *Business* (the
+   seller) and one *Personal* (the buyer). With the default Indian (`IN`) accounts, checkout failed with
+   `UNSUPPORTED_PAYEE_CURRENCY`.
+3. Under **Apps & Credentials**, create an app linked to the US *Business* account and make sure **Payouts** is enabled.
+4. Copy that app's **Client ID** and **Secret** into `backend/.env`, then restart the backend (keys are read at
+   startup).
+5. Pay with the *Personal* account's email and password, not your own PayPal login. Use the same email to receive
+   refunds.
 6. Optional: [set up webhooks](docs/PAYPAL.md#webhooks). They need a public HTTPS address.
 
-The demo amounts are large. If a payment is refused for lack of funds, add balance to the sandbox account.
+The demo amounts are large. Set `PAYPAL_INR_PER_UNIT=8300` to make them 100 times smaller. Cancel any open payment
+before switching to another PayPal app, because the new app cannot see the old app's orders.
 
 ### Anthropic setup
 
@@ -303,6 +325,7 @@ restart the backend. API usage is billed separately from claude.ai.
 | Competent Authority | `approver@fdrportal.demo` | `Approve@2026` |
 | Auditor | `auditor@fdrportal.demo` | `Audit@2026` |
 | Institution (Deccan Crest) | `deccan.crest@fdrportal.demo` | `Inst@2026` |
+| Institution with a shortfall (Bundelkhand Skills) | `bundelkhand.skills@fdrportal.demo` | `Inst@2026` |
 
 ### Core flow (2–3 minutes)
 
@@ -312,7 +335,7 @@ restart the backend. API usage is billed separately from claude.ai.
 4. **Administrator:** request release with the 5-point checklist.
 5. **Competent Authority:** approve the release.
 6. **Notices:** issue the release letter, then confirm it on the public `/verify` page.
-7. **Auditor:** open the Audit Log and run **Verify integrity**; it should say *Intact*.
+7. **Auditor:** open the Audit Log and run **Check the record**; it should say *Intact*.
 
 ### PayPal flows
 
@@ -419,8 +442,11 @@ and AI extraction of FDR details from scanned receipts (always officer-reviewed)
 
 - **PayPal or AI buttons are greyed out:** the key is missing from `backend/.env`, or the backend was not restarted
   after adding it.
-- **No shortfall card on the institution home page:** that institution is not below its required deposit. Try another
-  institution, or raise its required deposit in the demo data.
+- **No shortfall card on the institution home page:** that institution is not below its required deposit. Sign in as
+  `bundelkhand.skills@fdrportal.demo` / `Inst@2026`, or raise its required deposit in the demo data.
+- **"This seller doesn't accept payments in your currency":** the sandbox accounts are probably Indian. Use US ones; see
+  [PayPal sandbox setup](#paypal-sandbox-setup-about-5-minutes).
+- **PayPal rejects your login:** sign in with the sandbox *Personal* account, not your real one.
 - **PayPal returns to the wrong page:** set `APP_BASE_URL` to the address the app is actually served from.
 - **Port 8000 or 5173 already in use:** stop the other process (`lsof -ti :8000 | xargs kill` on macOS/Linux).
 - **"Backend is not set up yet":** run `scripts/setup.sh` (or `setup.bat`) first.

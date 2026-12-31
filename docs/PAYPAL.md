@@ -83,7 +83,8 @@ this to an MCP client's configuration, outside this repository, and sign in with
 
 ## Limits
 
-- Tests use a fake PayPal. Run one real sandbox payment and refund before a demo.
+- Automated tests use a fake PayPal. The payment and refund were also [run by hand in the real
+  sandbox](../README.md#tested-in-the-paypal-sandbox); webhooks have not been.
 - A capture that PayPal reports as *partially* refunded still counts as fully paid; review it by hand.
 - Token cache and audit lock are per process, so run one backend process.
 - Add rate limiting in front of the public webhook address before any real deployment.
